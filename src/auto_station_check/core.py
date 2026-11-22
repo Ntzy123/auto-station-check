@@ -39,10 +39,12 @@ TOKEN_API = "https://aec.kyrian.asia/api/get-access-token"
 
 # token 本地缓存（相对运行目录，与 log/ 同级）
 CACHE_FILE = "cache"
-# token 剩余有效期不足该秒数时重新获取（JWT 实测有效期 7 天）
+# token 剩余有效期不足该秒数时重新获取（JWT 里的 exp 只是上限，服务端可能提前失效）
 REFRESH_AHEAD = 3600
 # token 不是 JWT / 解不出 exp 时的兜底有效期
 DEFAULT_TTL = 86400
+# 页面提示 token 失效的 Toast 文案（antd-mobile，约 1.7s 后自动消失）
+ERROR_TIP = "请求异常"
 
 # 单轮最多处理条数，防止页面异常时死循环
 MAX_ITEMS_PER_CYCLE = 20
@@ -86,14 +88,16 @@ def _write_cache(token, mobile):
         json.dump(data, f)
 
 
-def get_access_token(mobile, password, retries=3, interval=3):
+def get_access_token(mobile, password, retries=3, interval=3, force=False):
     """取 easycheck access_token_easycheck（JWT）：优先本地缓存，过期或临近过期才调接口。
 
     接口偶发 500（服务端上游 OAuth 步骤失败），重试几次即可。
+    force=True 时忽略缓存强制换新（页面提示『请求异常』时用）。
     """
-    cached = _read_cache(mobile)
-    if cached:
-        return cached
+    if not force:
+        cached = _read_cache(mobile)
+        if cached:
+            return cached
 
     err = ""
     for attempt in range(1, retries + 1):
@@ -218,6 +222,7 @@ class StationCheckAutomation:
     _SEL_TAB = ".adm-tabs-tab"                                    # [0]=未检查 [1]=已检查
     _SEL_CARD = ".adm-pull-to-refresh-content > .bg-white.rounded"  # 待检查卡片
     _SEL_EMPTY = ".adm-pull-to-refresh-content .flex-center"        # 空态占位
+    _SEL_TOAST = ".adm-toast-main"                                  # 提示 Toast（请求异常）
     _XPATH_FEEDBACK_BTN = "//button[.//span[normalize-space()='岗位情况反馈']]"
     _SEL_POPUP = ".adm-popup"
     _XPATH_REASON = "//div[contains(@class,'adm-popup')]//div[normalize-space()='{reason}']"
@@ -291,9 +296,12 @@ class StationCheckAutomation:
         )
         self._log.info("  已注入 access_token_easycheck")
 
-    def _refresh_token(self):
-        """每分钟调用一次：缓存里的 token 临近过期就换新，并更新浏览器 cookie。"""
-        token = get_access_token(MOBILE, PASSWORD)
+    def _refresh_token(self, force=False):
+        """换 token 并更新浏览器 cookie。
+
+        默认只在缓存临近过期时才真正换新；force=True 忽略缓存强制换新。
+        """
+        token = get_access_token(MOBILE, PASSWORD, force=force)
         if token == self._token:
             return
         self._token = token
@@ -303,10 +311,17 @@ class StationCheckAutomation:
             )
             self._log.info("  token 已续期，cookie 已更新")
 
+    def _has_request_error(self):
+        """页面是否弹出了『请求异常』Toast（token 失效的唯一可靠信号）"""
+        for el in self.driver.find_elements(By.CSS_SELECTOR, self._SEL_TOAST):
+            if ERROR_TIP in (el.text or ""):
+                return True
+        return False
+
     # -- 流程步骤 ---------------------------------------------------------
 
-    def _step_1_open_list(self):
-        """打开列表页并切一次标签，触发数据刷新（首次进入列表是空态）"""
+    def _open_list_page(self):
+        """打开列表页并等标签栏出现（只代表页面骨架加载完，不代表数据可用）"""
         try:
             self.driver.get(LIST_URL)
         except WebDriverException as e:
@@ -315,6 +330,19 @@ class StationCheckAutomation:
         if not self._wait_present(By.CSS_SELECTOR, self._SEL_TAB, 15000):
             self._log.warning("  [Step1] 页面未加载出标签页（token 可能已失效）")
             return False
+        return True
+
+    def _step_1_open_list(self):
+        """打开列表页并切一次标签，触发数据刷新（首次进入列表是空态）"""
+        if not self._open_list_page():
+            return False
+        if self._has_request_error():
+            # token 被服务端提前判失效时，页面只弹『请求异常』+ 空态，不换 token 会一直空转
+            self._log.warning("  [Step1] 页面提示『请求异常』，重新获取 token 后重试")
+            self._refresh_token(force=True)
+            if not self._open_list_page() or self._has_request_error():
+                self._log.error("  [Step1] 换新 token 后仍提示『请求异常』，本轮放弃")
+                return False
 
         tabs = self.driver.find_elements(By.CSS_SELECTOR, self._SEL_TAB)
         if len(tabs) < 2:

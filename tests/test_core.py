@@ -230,6 +230,17 @@ class TestTokenCache:
         with patch("auto_station_check.core.requests.post", return_value=resp):
             assert auto_station_check.core.get_access_token("m", "p") != "jwt-other"
 
+    def test_force_ignores_valid_cache(self):
+        self._write(
+            {"access_token": "jwt-cached", "expires_at": time.time() + 7 * 86400, "mobile": "m"}
+        )
+        resp = MagicMock()
+        resp.json.return_value = {"access_token": "jwt-new"}
+        with patch("auto_station_check.core.requests.post", return_value=resp) as post:
+            assert auto_station_check.core.get_access_token("m", "p", force=True) == "jwt-new"
+        post.assert_called_once()
+        assert self._read()["access_token"] == "jwt-new"
+
     def test_non_jwt_falls_back_to_one_day(self):
         assert auto_station_check.core._jwt_exp("not-a-jwt") is None
         resp = MagicMock()
@@ -264,6 +275,60 @@ class TestRefreshToken:
             automation._refresh_token()
 
         automation.driver.add_cookie.assert_not_called()
+
+    def test_force_flag_passed_through(self):
+        automation = StationCheckAutomation()
+        automation.driver = MagicMock()
+        with patch("auto_station_check.core.get_access_token", return_value="new") as fetch:
+            automation._refresh_token(force=True)
+
+        assert fetch.call_args.kwargs["force"] is True
+
+
+class TestRequestError:
+    """『请求异常』Toast 检测与换 token 重试"""
+
+    def _toast(self, text):
+        el = MagicMock()
+        el.text = text
+        return el
+
+    def test_detect_toast(self):
+        automation = StationCheckAutomation()
+        automation.driver = MagicMock()
+        automation.driver.find_elements.return_value = [self._toast("请求异常")]
+        assert automation._has_request_error() is True
+
+    def test_no_toast(self):
+        automation = StationCheckAutomation()
+        automation.driver = MagicMock()
+        automation.driver.find_elements.return_value = []
+        assert automation._has_request_error() is False
+
+    def test_step1_refreshes_token_and_retries(self):
+        automation = StationCheckAutomation()
+        automation.driver = MagicMock()
+        automation.driver.find_elements.return_value = [MagicMock(), MagicMock()]
+        with (
+            patch.object(automation, "_open_list_page", return_value=True) as open_page,
+            patch.object(automation, "_has_request_error", side_effect=[True, False]),
+            patch.object(automation, "_refresh_token") as refresh,
+        ):
+            assert automation._step_1_open_list() is True
+
+        refresh.assert_called_once_with(force=True)
+        assert open_page.call_count == 2
+
+    def test_step1_gives_up_when_error_persists(self):
+        automation = StationCheckAutomation()
+        automation.driver = MagicMock()
+        automation.driver.find_elements.return_value = [MagicMock(), MagicMock()]
+        with (
+            patch.object(automation, "_open_list_page", return_value=True),
+            patch.object(automation, "_has_request_error", side_effect=[True, True]),
+            patch.object(automation, "_refresh_token"),
+        ):
+            assert automation._step_1_open_list() is False
 
 
 class TestRunCycle:

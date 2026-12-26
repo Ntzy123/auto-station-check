@@ -35,7 +35,7 @@ MOBILE = "18208475905"
 PASSWORD = "H@ml000711"
 # 在岗异常原因文案（必须与页面选项完全一致）
 REASON = "处理其他工作来不及答题"
-TOKEN_API = "https://aec.kyrian.asia/api/get-access-token"
+TOKEN_API = "https://kyrian.asia/api/get-access-token"
 
 # token 本地缓存（相对运行目录，与 log/ 同级）
 CACHE_FILE = "cache"

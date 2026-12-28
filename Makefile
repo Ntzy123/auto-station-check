@@ -57,6 +57,6 @@ test: $(VENV_PYTHON)
 
 build: $(VENV_PYTHON)
 	$(VENV_PYTHON) -m pip install --upgrade pip > $(NULL) 2>&1
-	$(VENV_PIP) install -e .
+	$(VENV_PIP) install -e ".[build]"
 	$(VENV_PYTHON) -m PyInstaller --onefile --name=$(APP_NAME)_$(shell $(PYTHON) -c "import datetime;print(datetime.datetime.now().strftime('%Y%m%d%H%M%S'))") --icon=$(ICON) --hidden-import=selenium.webdriver.edge.webdriver --hidden-import=selenium.webdriver.edge.service --hidden-import=selenium.webdriver.edge.options --hidden-import=selenium.webdriver.common.by --hidden-import=selenium.webdriver.common.keys --hidden-import=selenium.webdriver.remote.remote_connection --hidden-import=selenium.webdriver.support.ui --hidden-import=selenium.webdriver.support.expected_conditions --hidden-import=selenium.common.exceptions -c src/$(APP_NAME)/__main__.py
 	@echo "Build complete: dist/"

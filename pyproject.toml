@@ -1,12 +1,12 @@
 [build-system]
-requires = ["setuptools>=68.0", "wheel"]
+requires = ["setuptools>=77.0.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "auto-station-check"
 version = "1.0.0"
 description = "基于 Edge WebDriver 的岗位检查自动化工具（7x24h 不间断运行）"
-license = { text = "MIT" }
+license = "MIT"
 authors = [{ name = "auto-station-check" }]
 readme = "README.md"
 requires-python = ">=3.11"
